@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#05291e">
 <title>نور القرآن</title>
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
 :root{--bg:#041d16;--panel:#0b3528;--panel2:#104332;--gold:#e5b957;--gold2:#f5d98e;--text:#fff4d9;--muted:#d5c9a9;--page:#fff8e9;--ink:#263c2e}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#15513b,#06291e 48%,var(--bg));color:var(--text);font-family:system-ui,"Noto Naskh Arabic",serif;min-height:100vh;padding:12px 12px 88px}
@@ -342,6 +346,7 @@ const RECITER_GROUPS=[
  ]},
  {g:'رواية حفص عن عاصم',items:[
   {id:'h-dosari',n:'ياسر الدوسري',t:'eay',f:'Yasser_Ad-Dussary_128kbps'},
+  {id:'h-dukali',n:'الدوكالي محمد العالم (سورة كاملة)',t:'surah',u:s=>'https://archive.org/download/alfirdwsiy1602_2017096666433411777777777777777777777/'+pad3(s)+'.ogg'},
   cloud('ar.alafasy','مشاري العفاسي'),cloud('ar.husary','محمود خليل الحصري'),cloud('ar.husarymujawwad','الحصري – مجوّد'),
   cloud('ar.abdulbasitmurattal','عبد الباسط عبد الصمد – مرتل'),cloud('ar.abdulsamad','عبد الباسط عبد الصمد – مجوّد'),
   cloud('ar.abdurrahmaansudais','عبدالرحمن السديس'),cloud('ar.saoodshuraym','سعود الشريم'),cloud('ar.mahermuaiqly','ماهر المعيقلي'),
@@ -524,4 +529,4 @@ $('saveSettings').onclick=()=>{
 })();
 </script>
 </body>
-</html>
+ </html>
