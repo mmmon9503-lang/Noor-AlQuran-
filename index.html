@@ -1,128 +1,266 @@
-/* نور القرآن - تصحيح الميكروفون والتشغيل المحلي */
+package com.noor.quran
 
-(() => {
-  'use strict';
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
+import android.webkit.JavascriptInterface
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 
-  const AUDIO_BASE = 'assets/audio/';
+class MainActivity : ComponentActivity() {
 
-  const READERS = [
-    {id:'abdulbasit',name:'عبد الباسط عبد الصمد'},
-    {id:'minshawi',name:'محمد صديق المنشاوي'},
-    {id:'husary',name:'محمود خليل الحصري'},
-    {id:'afasy',name:'مشاري العفاسي'}
-  ];
+    private lateinit var webView: WebView
+    private var pendingWebPermission: PermissionRequest? = null
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private lateinit var sensorManager: SensorManager
+    private var rotationSensor: Sensor? = null
+    private var accelerometer: Sensor? = null
+    private var magneticField: Sensor? = null
+    private var compassRunning = false
+    private var declination = 0f
+    private val gravityValues = FloatArray(3)
+    private val magneticValues = FloatArray(3)
+    private var hasGravity = false
+    private var hasMagnetic = false
 
-  function getAudioUrl(reader,surah){
-    if(!READERS.some(r=>r.id===reader))
-      throw new Error('القارئ غير موجود');
+    private val compassListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val rotationMatrix = FloatArray(9)
+            val adjustedMatrix = FloatArray(9)
+            val orientation = FloatArray(3)
+            val valid = when (event.sensor.type) {
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                    true
+                }
+                Sensor.TYPE_ACCELEROMETER -> {
+                    event.values.copyInto(gravityValues)
+                    hasGravity = true
+                    hasGravity && hasMagnetic && SensorManager.getRotationMatrix(
+                        rotationMatrix, null, gravityValues, magneticValues
+                    )
+                }
+                Sensor.TYPE_MAGNETIC_FIELD -> {
+                    event.values.copyInto(magneticValues)
+                    hasMagnetic = true
+                    hasGravity && hasMagnetic && SensorManager.getRotationMatrix(
+                        rotationMatrix, null, gravityValues, magneticValues
+                    )
+                }
+                else -> false
+            }
+            if (!valid) return
 
-    const n=Number(surah);
-    if(!Number.isInteger(n)||n<1||n>114)
-      throw new Error('رقم السورة غير صحيح');
-
-    return AUDIO_BASE+reader+'/'+String(n).padStart(3,'0')+'.mp3';
-  }
-
-  function playOffline(reader,surah){
-    const audio=document.getElementById('audioPlayer')
-      ||document.querySelector('audio');
-
-    if(!audio) throw new Error('مشغل الصوت غير موجود');
-
-    audio.src=getAudioUrl(reader,surah);
-    audio.load();
-
-    return audio.play();
-  }
-
-  // تصحيح الميكروفون
-  const SR=window.SpeechRecognition||
-           window.webkitSpeechRecognition;
-
-  let recognition=null;
-
-  function status(message){
-    const el=document.getElementById('smartState');
-    if(el) el.textContent=message;
-  }
-
-  function normalizeArabic(text){
-    return String(text||'')
-      .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g,'')
-      .replace(/ـ/g,'')
-      .replace(/[أإآٱ]/g,'ا')
-      .replace(/ى/g,'ي')
-      .replace(/ة/g,'ه')
-      .replace(/[^\u0621-\u064A\s]/g,' ')
-      .replace(/\s+/g,' ')
-      .trim();
-  }
-
-  function stopMicrophone(){
-    if(recognition){
-      try{recognition.stop()}catch(e){}
-      recognition=null;
-    }
-    status('تم إيقاف الميكروفون.');
-  }
-
-  function startMicrophone(){
-    if(!SR){
-      status('المتصفح لا يدعم التعرف الصوتي. جرّب Chrome.');
-      return;
-    }
-
-    recognition=new SR();
-    recognition.lang='ar-SA';
-    recognition.continuous=true;
-    recognition.interimResults=false;
-    recognition.maxAlternatives=3;
-
-    recognition.onstart=()=>{
-      status('الميكروفون يعمل، ابدأ القراءة.');
-    };
-
-    recognition.onresult=(event)=>{
-      for(let i=event.resultIndex;i<event.results.length;i++){
-        if(event.results[i].isFinal){
-          const words=normalizeArabic(
-            event.results[i][0].transcript
-          );
-          console.log('الكلمات المسموعة:',words);
+            val (axisX, axisY) = when (windowManager.defaultDisplay.rotation) {
+                Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+            }
+            SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, adjustedMatrix)
+            SensorManager.getOrientation(adjustedMatrix, orientation)
+            val magneticAzimuth = Math.toDegrees(orientation[0].toDouble()).toFloat()
+            val trueHeading = ((magneticAzimuth + declination + 360f) % 360f)
+            runOnUiThread {
+                if (::webView.isInitialized) {
+                    webView.evaluateJavascript(
+                        "window.onNativeCompassHeading && window.onNativeCompassHeading(${trueHeading})",
+                        null
+                    )
+                }
+            }
         }
-      }
-    };
 
-    recognition.onerror=(event)=>{
-      const errors={
-        'not-allowed':'اسمح باستخدام الميكروفون من إعدادات الموقع.',
-        'audio-capture':'لم يتم العثور على ميكروفون.',
-        'network':'خدمة التعرف الصوتي تحتاج اتصالاً بالإنترنت.',
-        'no-speech':'لم يتم سماع صوت.',
-        'service-not-allowed':'خدمة التعرف الصوتي غير مسموحة.'
-      };
-
-      status(errors[event.error]||'حدث خطأ في الميكروفون.');
-    };
-
-    try{
-      recognition.start();
-    }catch(e){
-      recognition=null;
-      status('تعذر تشغيل الميكروفون. حاول مرة أخرى.');
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+            val message = if (accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE)
+                "دقة البوصلة منخفضة؛ حرّك الهاتف بشكل رقم 8 لمعايرتها."
+            else "حساس البوصلة يعمل."
+            runOnUiThread {
+                if (::webView.isInitialized) {
+                    val safe = message.replace("'", "\\'")
+                    webView.evaluateJavascript(
+                        "window.onNativeCompassStatus && window.onNativeCompassStatus('$safe')",
+                        null
+                    )
+                }
+            }
+        }
     }
-  }
 
-  window.NourOffline={
-    readers:READERS,
-    audioUrl:getAudioUrl,
-    playSurah:playOffline
-  };
+    private inner class CompassBridge {
+        @JavascriptInterface
+        fun start() { runOnUiThread { startCompass() } }
 
-  window.NourMicrophone={
-    start:startMicrophone,
-    stop:stopMicrophone,
-    normalize:normalizeArabic
-  };
+        @JavascriptInterface
+        fun stop() { runOnUiThread { stopCompass() } }
 
-})();
+        @JavascriptInterface
+        fun setLocation(latitude: Double, longitude: Double) {
+            if (latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                declination = GeomagneticField(
+                    latitude.toFloat(), longitude.toFloat(), 0f, System.currentTimeMillis()
+                ).declination
+            }
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        pendingWebPermission?.let { req ->
+            val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+                    hasPermission(Manifest.permission.RECORD_AUDIO)
+            if (micGranted) req.grant(req.resources) else req.deny()
+            pendingWebPermission = null
+        }
+        pendingGeoCallback?.let { cb ->
+            val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            cb.invoke(pendingGeoOrigin, granted, false)
+            pendingGeoCallback = null
+            pendingGeoOrigin = null
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        magneticField = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+
+        webView = WebView(this)
+        webView.addJavascriptInterface(CompassBridge(), "AndroidCompass")
+        setContentView(webView)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            allowFileAccess = true
+            mediaPlaybackRequiresUserGesture = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            setGeolocationEnabled(true)
+        }
+
+        webView.webViewClient = WebViewClient()
+
+        webView.webChromeClient = object : WebChromeClient() {
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (!needsMic) {
+                    request.deny()
+                    return
+                }
+                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                    request.grant(request.resources)
+                } else {
+                    pendingWebPermission = request
+                    permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: GeolocationPermissions.Callback
+            ) {
+                if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                    hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                ) {
+                    callback.invoke(origin, true, false)
+                } else {
+                    pendingGeoOrigin = origin
+                    pendingGeoCallback = callback
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) webView.goBack() else finish()
+            }
+        })
+
+        webView.loadUrl("file:///android_asset/index.html")
+    }
+
+    private fun startCompass() {
+        if (compassRunning) return
+        compassRunning = true
+        val primary = rotationSensor
+        if (primary != null) {
+            sensorManager.registerListener(compassListener, primary, SensorManager.SENSOR_DELAY_UI)
+        } else {
+            accelerometer?.let {
+                sensorManager.registerListener(compassListener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            magneticField?.let {
+                sensorManager.registerListener(compassListener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+        }
+        val available = primary != null || (accelerometer != null && magneticField != null)
+        if (!available) {
+            webView.evaluateJavascript(
+                "window.onNativeCompassStatus && window.onNativeCompassStatus('هذا الهاتف لا يحتوي على حساسات بوصلة مناسبة.')",
+                null
+            )
+        }
+    }
+
+    private fun stopCompass() {
+        if (!compassRunning) return
+        sensorManager.unregisterListener(compassListener)
+        compassRunning = false
+    }
+
+    override fun onPause() {
+        stopCompass()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "if (document.getElementById('qibla')?.classList.contains('active')) startQiblaCompass();",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        stopCompass()
+        webView.removeJavascriptInterface("AndroidCompass")
+        super.onDestroy()
+    }
+
+    private fun hasPermission(p: String): Boolean =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+}
